@@ -21,26 +21,45 @@ export class ApiError extends Error {
 
 type AccessTokenProvider = () => string | null
 
-let getAccessToken: AccessTokenProvider = () => null
+interface AuthHooks {
+  /** The current access token (kept in memory only, never in localStorage). */
+  getAccessToken: AccessTokenProvider
+  /**
+   * Gets a new access token from the HttpOnly refresh cookie. Resolves to null when the
+   * session is over. Must be single-flight (one refresh at a time): see features/auth/session.
+   */
+  refreshAccessToken?: () => Promise<string | null>
+}
+
+let auth: AuthHooks = { getAccessToken: () => null }
+
+/** Lets the authentication layer supply the current access token. */
+export function setAccessTokenProvider(provider: AccessTokenProvider) {
+  auth = { ...auth, getAccessToken: provider }
+}
 
 /**
- * Lets the authentication layer (Phase 2) supply the current access token.
- * The token is kept in memory only; the refresh token will live in an HttpOnly cookie.
+ * Connects the session layer: token provider + refresh. When a call made WITH a token gets
+ * a 401 (token expired), the client refreshes once and retries the call once.
  */
-export function setAccessTokenProvider(provider: AccessTokenProvider) {
-  getAccessToken = provider
+export function configureAuthentication(hooks: AuthHooks) {
+  auth = hooks
 }
 
 interface RequestOptions {
   body?: unknown
   signal?: AbortSignal
   headers?: HeadersInit
+  /** Authentication endpoints: a 401 is an answer, never a reason to refresh (no loops). */
+  skipAuthRefresh?: boolean
 }
 
 const NETWORK_ERROR_MESSAGE =
   'Impossible de contacter le serveur. Vérifiez votre connexion et réessayez.'
 const GENERIC_ERROR_MESSAGE =
   'Une erreur inattendue est survenue. Veuillez réessayer.'
+const TOO_MANY_REQUESTS_MESSAGE =
+  'Trop de tentatives. Patientez une minute puis réessayez.'
 
 function buildUrl(path: string) {
   return `${env.apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`
@@ -57,15 +76,25 @@ async function toApiError(response: Response): Promise<ApiError> {
     }
   }
 
-  const message = problem?.detail ?? problem?.title ?? GENERIC_ERROR_MESSAGE
+  const message =
+    response.status === 429
+      ? TOO_MANY_REQUESTS_MESSAGE
+      : (problem?.detail ?? firstFieldError(problem) ?? GENERIC_ERROR_MESSAGE)
   return new ApiError(response.status, message, problem)
 }
 
-async function request<T>(
+/** Validation responses carry an English title; their French messages are in `errors`. */
+function firstFieldError(problem?: ProblemDetails): string | undefined {
+  const messages = Object.values(problem?.errors ?? {}).flat()
+  return messages[0] ?? problem?.title
+}
+
+async function send(
   method: string,
   path: string,
-  options: RequestOptions = {}
-): Promise<T> {
+  options: RequestOptions,
+  token: string | null
+): Promise<Response> {
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/json')
 
@@ -75,19 +104,17 @@ async function request<T>(
     body = JSON.stringify(options.body)
   }
 
-  const token = getAccessToken()
   if (token) {
     headers.set('Authorization', `Bearer ${token}`)
   }
 
-  let response: Response
   try {
-    response = await fetch(buildUrl(path), {
+    return await fetch(buildUrl(path), {
       method,
       headers,
       body,
       signal: options.signal,
-      // Sends/receives cookies (the HttpOnly refresh-token cookie in Phase 2).
+      // Sends/receives cookies (the HttpOnly refresh-token cookie).
       credentials: 'include',
     })
   } catch (error) {
@@ -95,6 +122,29 @@ async function request<T>(
       throw error
     }
     throw new ApiError(0, NETWORK_ERROR_MESSAGE)
+  }
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  const token = auth.getAccessToken()
+  let response = await send(method, path, options, token)
+
+  // Expired access token: one refresh, one retry. Only for calls that carried a token,
+  // so an anonymous visitor never triggers a refresh.
+  if (
+    response.status === 401 &&
+    token &&
+    !options.skipAuthRefresh &&
+    auth.refreshAccessToken
+  ) {
+    const newToken = await auth.refreshAccessToken()
+    if (newToken) {
+      response = await send(method, path, options, newToken)
+    }
   }
 
   if (!response.ok) {

@@ -1,16 +1,68 @@
 import { createBrowserRouter, type RouteObject } from 'react-router'
 import { PlatformLayout } from '@/layouts/PlatformLayout'
+import { AuthLayout } from '@/layouts/AuthLayout'
+import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { HomePage } from '@/features/platform/pages/HomePage'
 import { NotFoundPage } from '@/features/platform/pages/NotFoundPage'
+import { GuestOnly, RequireAuth } from '@/features/auth/routes/guards'
+import { LoginPage } from '@/features/auth/pages/LoginPage'
+import { ForgotPasswordPage } from '@/features/auth/pages/ForgotPasswordPage'
+import { ResetPasswordPage } from '@/features/auth/pages/ResetPasswordPage'
+import { RegistrationFlowRoute } from '@/features/auth/register/RegistrationFlowRoute'
+import { RegisterAccountPage } from '@/features/auth/register/RegisterAccountPage'
+import { RegisterVerifyPage } from '@/features/auth/register/RegisterVerifyPage'
+import { RegisterShopPage } from '@/features/auth/register/RegisterShopPage'
+import { DashboardHomePage } from '@/features/dashboard/pages/DashboardHomePage'
+import { AdminHomePage } from '@/features/admin/pages/AdminHomePage'
 
 /**
- * Application routes. Areas added in later phases:
- * - /auth/*       registration, login, password recovery (Phase 2, AuthLayout)
- * - /dashboard/*  merchant back-office (DashboardLayout)
- * - /admin/*      platform Super Admin (AdminLayout)
- * - storefront    resolved from the shop subdomain (StorefrontLayout)
+ * Application routes.
+ * - public platform pages (PlatformLayout)
+ * - authentication pages (AuthLayout): only for visitors who are not signed in,
+ *   except /reset-password, opened from an email link (it never needs a session)
+ * - /dashboard/*  merchant back-office (signed in, with a shop)
+ * - /admin/*      platform Super Admin
+ * - storefront    resolved from the shop subdomain (later phases)
+ * The guards only shape the UI: the API checks the session and permissions on every request.
  */
 export const routes: RouteObject[] = [
+  {
+    element: <AuthLayout />,
+    children: [
+      {
+        element: <GuestOnly />,
+        children: [
+          { path: 'login', element: <LoginPage /> },
+          { path: 'forgot-password', element: <ForgotPasswordPage /> },
+          {
+            // Merchant sign-up in 3 steps (state shared in memory by the parent route).
+            path: 'register',
+            element: <RegistrationFlowRoute />,
+            children: [
+              { index: true, element: <RegisterAccountPage /> },
+              { path: 'verify', element: <RegisterVerifyPage /> },
+              { path: 'shop', element: <RegisterShopPage /> },
+            ],
+          },
+        ],
+      },
+      { path: 'reset-password', element: <ResetPasswordPage /> },
+    ],
+  },
+  {
+    element: <RequireAuth area="shop" />,
+    children: [
+      {
+        path: 'dashboard',
+        element: <DashboardLayout />,
+        children: [{ index: true, element: <DashboardHomePage /> }],
+      },
+    ],
+  },
+  {
+    element: <RequireAuth area="platform-admin" />,
+    children: [{ path: 'admin', element: <AdminHomePage /> }],
+  },
   {
     element: <PlatformLayout />,
     children: [

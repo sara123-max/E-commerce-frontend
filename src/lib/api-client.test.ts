@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, apiClient, setAccessTokenProvider } from '@/lib/api-client'
+import {
+  ApiError,
+  apiClient,
+  configureAuthentication,
+  setAccessTokenProvider,
+} from '@/lib/api-client'
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -34,6 +39,7 @@ async function captureApiError(promise: Promise<unknown>): Promise<ApiError> {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  configureAuthentication({ getAccessToken: () => null })
   setAccessTokenProvider(() => null)
 })
 
@@ -108,6 +114,59 @@ describe('apiClient', () => {
 
     expect(error.status).toBe(0)
     expect(error.message).toContain('Impossible de contacter le serveur')
+  })
+
+  it('shows a French message when the server limits the attempts (429)', async () => {
+    mockFetch(new Response(null, { status: 429 }))
+
+    const error = await captureApiError(apiClient.post('/auth/login', {}))
+
+    expect(error.status).toBe(429)
+    expect(error.message).toContain('Trop de tentatives')
+  })
+
+  it('uses the first French validation message instead of the English title', async () => {
+    mockFetch(
+      jsonResponse(
+        {
+          title: 'One or more validation errors occurred.',
+          errors: { code: ['Le code doit contenir 6 chiffres.'] },
+        },
+        400
+      )
+    )
+
+    const error = await captureApiError(apiClient.post('/auth/verify', {}))
+
+    expect(error.message).toBe('Le code doit contenir 6 chiffres.')
+  })
+
+  it('does not try to refresh after a 401 when no token was sent', async () => {
+    const refresh = vi.fn(async () => 'new-token')
+    configureAuthentication({
+      getAccessToken: () => null,
+      refreshAccessToken: refresh,
+    })
+    mockFetch(jsonResponse({ title: 'Unauthorized' }, 401))
+
+    await captureApiError(apiClient.get('/account/me'))
+
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('never refreshes for authentication endpoints (no loops)', async () => {
+    const refresh = vi.fn(async () => 'new-token')
+    configureAuthentication({
+      getAccessToken: () => 'old',
+      refreshAccessToken: refresh,
+    })
+    mockFetch(jsonResponse({ detail: 'Session expirée.' }, 401))
+
+    await captureApiError(
+      apiClient.post('/auth/refresh', undefined, { skipAuthRefresh: true })
+    )
+
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('returns undefined for 204 No Content', async () => {
