@@ -16,7 +16,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
-       /* eni zideto : Path aliases */
+    /* Path aliases (also declared in vite.config.ts) */
     "paths": {
       "@/*": ["./src/*"]
     },
