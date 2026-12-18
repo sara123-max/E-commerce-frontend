@@ -8,7 +8,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 
-/** Temporary dashboard home (Phase 2): proves the session works. Replaced by the Figma dashboard later. */
+/** Temporary dashboard home: replaced by the Figma dashboard (KPIs, charts) in the statistics phase. */
 export function DashboardHomePage() {
   const session = useSession()
   if (session.status !== 'authenticated' || !session.session.store) {
@@ -21,7 +21,7 @@ export function DashboardHomePage() {
       <h1 className="text-2xl font-bold tracking-tight">
         Bonjour {user.fullName}
       </h1>
-      <Card className="max-w-xl">
+      <Card className="max-w-xl border-0 shadow-sm ring-0">
         <CardHeader>
           <CardTitle>{store.name}</CardTitle>
           <CardDescription>
@@ -31,8 +31,9 @@ export function DashboardHomePage() {
         </CardHeader>
         <CardContent className="text-muted-foreground text-sm">
           Votre boutique est créée et votre période d'essai de 14 jours a
-          commencé. La gestion des produits, des commandes et des clients sera
-          disponible dans les prochaines étapes.
+          commencé. Commencez par organiser votre catalogue dans le menu
+          Catégories. Les commandes et les clients arriveront dans les
+          prochaines étapes.
         </CardContent>
       </Card>
     </section>

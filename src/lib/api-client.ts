@@ -21,7 +21,7 @@ export class ApiError extends Error {
 
 type AccessTokenProvider = () => string | null
 
-interface AuthHooks {
+export interface AuthHooks {
   /** The current access token (kept in memory only, never in localStorage). */
   getAccessToken: AccessTokenProvider
   /**
@@ -29,21 +29,6 @@ interface AuthHooks {
    * session is over. Must be single-flight (one refresh at a time): see features/auth/session.
    */
   refreshAccessToken?: () => Promise<string | null>
-}
-
-let auth: AuthHooks = { getAccessToken: () => null }
-
-/** Lets the authentication layer supply the current access token. */
-export function setAccessTokenProvider(provider: AccessTokenProvider) {
-  auth = { ...auth, getAccessToken: provider }
-}
-
-/**
- * Connects the session layer: token provider + refresh. When a call made WITH a token gets
- * a 401 (token expired), the client refreshes once and retries the call once.
- */
-export function configureAuthentication(hooks: AuthHooks) {
-  auth = hooks
 }
 
 interface RequestOptions {
@@ -61,8 +46,8 @@ const GENERIC_ERROR_MESSAGE =
 const TOO_MANY_REQUESTS_MESSAGE =
   'Trop de tentatives. Patientez une minute puis réessayez.'
 
-function buildUrl(path: string) {
-  return `${env.apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`
+function buildUrl(baseUrl: string, path: string) {
+  return `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
@@ -90,6 +75,7 @@ function firstFieldError(problem?: ProblemDetails): string | undefined {
 }
 
 async function send(
+  baseUrl: string,
   method: string,
   path: string,
   options: RequestOptions,
@@ -99,7 +85,10 @@ async function send(
   headers.set('Accept', 'application/json')
 
   let body: BodyInit | undefined
-  if (options.body !== undefined) {
+  if (options.body instanceof FormData) {
+    // File upload: the browser sets the multipart Content-Type (with its boundary) itself.
+    body = options.body
+  } else if (options.body !== undefined) {
     headers.set('Content-Type', 'application/json')
     body = JSON.stringify(options.body)
   }
@@ -109,7 +98,7 @@ async function send(
   }
 
   try {
-    return await fetch(buildUrl(path), {
+    return await fetch(buildUrl(baseUrl, path), {
       method,
       headers,
       body,
@@ -125,52 +114,87 @@ async function send(
   }
 }
 
-async function request<T>(
-  method: string,
-  path: string,
-  options: RequestOptions = {}
-): Promise<T> {
-  const token = auth.getAccessToken()
-  let response = await send(method, path, options, token)
+/**
+ * Creates a typed HTTP client for one API address. The merchant / platform app uses `apiClient`
+ * (VITE_API_BASE_URL); a storefront uses its own client on the shop's address (phase 4), with the
+ * customer's session instead of the merchant's.
+ */
+export function createApiClient(getBaseUrl: () => string) {
+  let auth: AuthHooks = { getAccessToken: () => null }
 
-  // Expired access token: one refresh, one retry. Only for calls that carried a token,
-  // so an anonymous visitor never triggers a refresh.
-  if (
-    response.status === 401 &&
-    token &&
-    !options.skipAuthRefresh &&
-    auth.refreshAccessToken
-  ) {
-    const newToken = await auth.refreshAccessToken()
-    if (newToken) {
-      response = await send(method, path, options, newToken)
+  async function request<T>(
+    method: string,
+    path: string,
+    options: RequestOptions = {}
+  ): Promise<T> {
+    const baseUrl = getBaseUrl()
+    const token = auth.getAccessToken()
+    let response = await send(baseUrl, method, path, options, token)
+
+    // Expired access token: one refresh, one retry. Only for calls that carried a token,
+    // so an anonymous visitor never triggers a refresh.
+    if (
+      response.status === 401 &&
+      token &&
+      !options.skipAuthRefresh &&
+      auth.refreshAccessToken
+    ) {
+      const newToken = await auth.refreshAccessToken()
+      if (newToken) {
+        response = await send(baseUrl, method, path, options, newToken)
+      }
     }
+
+    if (!response.ok) {
+      throw await toApiError(response)
+    }
+
+    if (
+      response.status === 204 ||
+      !response.headers.get('content-type')?.includes('json')
+    ) {
+      return undefined as T
+    }
+
+    return (await response.json()) as T
   }
 
-  if (!response.ok) {
-    throw await toApiError(response)
+  return {
+    client: {
+      get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) =>
+        request<T>('GET', path, options),
+      post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+        request<T>('POST', path, { ...options, body }),
+      put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+        request<T>('PUT', path, { ...options, body }),
+      patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+        request<T>('PATCH', path, { ...options, body }),
+      delete: <T>(path: string, options?: Omit<RequestOptions, 'body'>) =>
+        request<T>('DELETE', path, options),
+    },
+    /**
+     * Connects a session layer: token provider + refresh. When a call made WITH a token gets
+     * a 401 (token expired), the client refreshes once and retries the call once.
+     */
+    configureAuthentication(hooks: AuthHooks) {
+      auth = hooks
+    },
+    /** Lets the authentication layer supply the current access token. */
+    setAccessTokenProvider(provider: AccessTokenProvider) {
+      auth = { ...auth, getAccessToken: provider }
+    },
   }
-
-  if (
-    response.status === 204 ||
-    !response.headers.get('content-type')?.includes('json')
-  ) {
-    return undefined as T
-  }
-
-  return (await response.json()) as T
 }
 
-/** Typed HTTP client for the TuniShop API. Paths are relative to VITE_API_BASE_URL. */
-export const apiClient = {
-  get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) =>
-    request<T>('GET', path, options),
-  post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
-    request<T>('POST', path, { ...options, body }),
-  put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
-    request<T>('PUT', path, { ...options, body }),
-  patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
-    request<T>('PATCH', path, { ...options, body }),
-  delete: <T>(path: string, options?: Omit<RequestOptions, 'body'>) =>
-    request<T>('DELETE', path, options),
-}
+export type ApiClient = ReturnType<typeof createApiClient>['client']
+
+const platformApi = createApiClient(() => env.apiBaseUrl)
+
+/** Typed HTTP client for the TuniShop API (merchant dashboard, platform). Paths are relative to VITE_API_BASE_URL. */
+export const apiClient: ApiClient = platformApi.client
+
+/** Connects the merchant session (see features/auth/session). */
+export const configureAuthentication = platformApi.configureAuthentication
+
+/** Lets the authentication layer supply the current access token. */
+export const setAccessTokenProvider = platformApi.setAccessTokenProvider

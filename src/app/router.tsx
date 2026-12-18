@@ -14,6 +14,12 @@ import { RegisterVerifyPage } from '@/features/auth/register/RegisterVerifyPage'
 import { RegisterShopPage } from '@/features/auth/register/RegisterShopPage'
 import { DashboardHomePage } from '@/features/dashboard/pages/DashboardHomePage'
 import { AdminHomePage } from '@/features/admin/pages/AdminHomePage'
+import { CategoriesPage } from '@/features/catalogue/categories/CategoriesPage'
+import { ProductsPage } from '@/features/catalogue/products/ProductsPage'
+import { ProductFormPage } from '@/features/catalogue/products/ProductFormPage'
+import { DeliveryMethodsPage } from '@/features/delivery/DeliveryMethodsPage'
+import { DeliveryMethodFormPage } from '@/features/delivery/DeliveryMethodFormPage'
+import { StockPage } from '@/features/catalogue/stock/StockPage'
 
 /**
  * Application routes.
@@ -55,7 +61,20 @@ export const routes: RouteObject[] = [
       {
         path: 'dashboard',
         element: <DashboardLayout />,
-        children: [{ index: true, element: <DashboardHomePage /> }],
+        children: [
+          { index: true, element: <DashboardHomePage /> },
+          { path: 'products', element: <ProductsPage /> },
+          { path: 'products/new', element: <ProductFormPage /> },
+          { path: 'products/:productId', element: <ProductFormPage /> },
+          { path: 'categories', element: <CategoriesPage /> },
+          { path: 'stock', element: <StockPage /> },
+          { path: 'delivery', element: <DeliveryMethodsPage /> },
+          { path: 'delivery/new', element: <DeliveryMethodFormPage /> },
+          {
+            path: 'delivery/:methodId',
+            element: <DeliveryMethodFormPage />,
+          },
+        ],
       },
     ],
   },

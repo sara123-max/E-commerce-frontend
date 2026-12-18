@@ -10,3 +10,12 @@ export interface ProblemDetails {
   instance?: string
   errors?: Record<string, string[]>
 }
+
+/** One page of a list (backend PagedResult): page starts at 1. */
+export interface PagedResult<T> {
+  items: T[]
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+}

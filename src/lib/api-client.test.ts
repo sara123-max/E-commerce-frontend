@@ -70,6 +70,18 @@ describe('apiClient', () => {
     )
   })
 
+  it('sends files as multipart form data, without forcing a Content-Type', async () => {
+    const fetchMock = mockFetch(jsonResponse({ id: 1 }, 201))
+    const form = new FormData()
+    form.append('file', new Blob(['x'], { type: 'image/png' }), 'a.png')
+
+    await apiClient.post('/products/1/images', form)
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init?.body).toBe(form)
+    expect(new Headers(init?.headers).has('Content-Type')).toBe(false)
+  })
+
   it('adds the access token when one is available', async () => {
     const fetchMock = mockFetch(jsonResponse({}))
     setAccessTokenProvider(() => 'token-123')
